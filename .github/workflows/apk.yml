@@ -61,6 +61,7 @@ jobs:
     outputs:
       key: ${{ steps.key.outputs.key }}
       hit: ${{ steps.kept.outputs.cache-hit }}
+      export_only: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/build/ios-components' }}
     steps:
       - uses: actions/checkout@v7
       # git's own list of those files (path, mode, content), so that a renamed source is another
@@ -83,7 +84,8 @@ jobs:
 
   ios:
     needs: ios-kept
-    if: needs.ios-kept.outputs.hit != 'true'
+    # A manual export needs a downloadable tar even when the APK job has cached one.
+    if: needs.ios-kept.outputs.export_only == 'true' || needs.ios-kept.outputs.hit != 'true'
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -131,12 +133,13 @@ jobs:
             guest-location guest-cellular guest-stopwatch \
             gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
             gpu/bundle-mac/reims-graphics.bundle
-          ls -l build/ios
+          shasum -a 256 build/ios/ios.tar
       - uses: actions/upload-artifact@v7
         with:
           name: ios
-          path: build/ios/
-          retention-days: 1
+          path: build/ios/ios.tar
+          archive: ${{ needs.ios-kept.outputs.export_only != 'true' }}
+          retention-days: ${{ needs.ios-kept.outputs.export_only == 'true' && 90 || 1 }}
           if-no-files-found: error
 
   build:
@@ -144,6 +147,7 @@ jobs:
     # ios skipped is the kept parts found; without this a skipped need skips this.
     if: >-
       !cancelled() && needs.ios-kept.result == 'success'
+      && needs.ios-kept.outputs.export_only != 'true'
       && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
